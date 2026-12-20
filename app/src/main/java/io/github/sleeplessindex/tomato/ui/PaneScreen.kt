@@ -1,5 +1,6 @@
 package io.github.sleeplessindex.tomato.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +32,8 @@ import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +60,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,8 +68,12 @@ import coil.compose.AsyncImage
 import io.github.sleeplessindex.tomato.data.FileItem
 import io.github.sleeplessindex.tomato.data.FileKind
 import io.github.sleeplessindex.tomato.data.LocalFiles
+import io.github.sleeplessindex.tomato.data.ProtectedPaths
 import io.github.sleeplessindex.tomato.data.SortOrder
+import io.github.sleeplessindex.tomato.shizuku.ShizukuAccess
+import io.github.sleeplessindex.tomato.shizuku.ShizukuStatus
 import io.github.sleeplessindex.tomato.ui.theme.TomatoColors
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -76,6 +85,7 @@ private val SelectAllTint = Color(0xFFCDBFFF)
 @Composable
 fun PaneScreen(vm: ExplorerViewModel, pane: PaneState, onMenu: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val visible = remember(pane.items, pane.query) {
         val needle = pane.query?.trim().orEmpty()
         if (needle.isEmpty()) pane.items else pane.items.filter { it.name.contains(needle, ignoreCase = true) }
@@ -89,13 +99,20 @@ fun PaneScreen(vm: ExplorerViewModel, pane: PaneState, onMenu: () -> Unit) {
         Breadcrumbs(vm, pane)
         HorizontalDivider(color = TomatoColors.Divider)
         if (visible.isEmpty()) {
+            val needsShizuku = pane.error != null &&
+                ProtectedPaths.isProtected(pane.directory) &&
+                ShizukuAccess.status != ShizukuStatus.Ready
             val text = when {
                 pane.error != null -> pane.error.orEmpty()
                 !pane.query.isNullOrBlank() -> "No matches"
                 else -> "This folder is empty"
             }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(text, color = TomatoColors.TextMuted, fontSize = 15.sp)
+                if (needsShizuku) {
+                    ShizukuPrompt(ShizukuAccess.status)
+                } else {
+                    Text(text, color = TomatoColors.TextMuted, fontSize = 15.sp)
+                }
             }
         } else {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 168.dp)) {
@@ -113,7 +130,11 @@ fun PaneScreen(vm: ExplorerViewModel, pane: PaneState, onMenu: () -> Unit) {
                                 } else if (item.isDirectory) {
                                     vm.navigate(pane, item.file)
                                 } else {
-                                    FileActions.open(context, item.file)
+                                    scope.launch {
+                                        vm.stage(context.cacheDir, listOf(item.file))
+                                            ?.firstOrNull()
+                                            ?.let { FileActions.open(context, it) }
+                                    }
                                 }
                             },
                             onLongClick = { vm.toggle(pane, item) },
@@ -125,6 +146,42 @@ fun PaneScreen(vm: ExplorerViewModel, pane: PaneState, onMenu: () -> Unit) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShizukuPrompt(status: ShizukuStatus) {
+    val context = LocalContext.current
+    val (message, action) = when (status) {
+        ShizukuStatus.Unavailable -> "Android/data needs Shizuku. Start the Shizuku service, then come back." to "Open Shizuku"
+        ShizukuStatus.NeedsPermission -> "Allow Tomato in Shizuku to browse Android/data." to "Grant access"
+        else -> "Connecting to Shizuku" to null
+    }
+    Column(
+        modifier = Modifier.padding(horizontal = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(message, color = TomatoColors.TextMuted, fontSize = 15.sp, textAlign = TextAlign.Center)
+        if (action != null) {
+            Button(
+                onClick = {
+                    if (status == ShizukuStatus.Unavailable) {
+                        if (!ShizukuAccess.launchShizuku(context)) {
+                            Toast.makeText(context, "Shizuku isn't installed", Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        ShizukuAccess.requestPermission()
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = TomatoColors.Accent,
+                    contentColor = Color.White,
+                ),
+            ) {
+                Text(action)
             }
         }
     }
@@ -338,7 +395,7 @@ private fun FileRow(item: FileItem, selected: Boolean, onClick: () -> Unit, onLo
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
                 )
-                item.kind == FileKind.Image -> AsyncImage(
+                item.kind == FileKind.Image && !ProtectedPaths.isProtected(item.file) -> AsyncImage(
                     model = item.file,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,

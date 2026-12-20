@@ -57,10 +57,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.sleeplessindex.tomato.data.Clipboard
 import io.github.sleeplessindex.tomato.data.FileItem
 import io.github.sleeplessindex.tomato.data.Volumes
+import io.github.sleeplessindex.tomato.shizuku.ShizukuAccess
+import io.github.sleeplessindex.tomato.shizuku.ShizukuStatus
 import io.github.sleeplessindex.tomato.ui.theme.TomatoColors
 import kotlinx.coroutines.launch
 
@@ -86,6 +90,12 @@ fun Explorer(vm: ExplorerViewModel = viewModel()) {
     val showPasteBar = !showActionBar && clipboard != null
 
     LaunchedEffect(Unit) { vm.refreshAll() }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { ShizukuAccess.refresh() }
+
+    LaunchedEffect(ShizukuAccess.status) {
+        if (ShizukuAccess.status == ShizukuStatus.Ready) vm.refreshAll()
+    }
 
     LaunchedEffect(vm.message) {
         val text = vm.message
@@ -153,7 +163,12 @@ fun Explorer(vm: ExplorerViewModel = viewModel()) {
                     ActionBar(
                         onCopy = { vm.copySelection(pane) },
                         onMove = { vm.cutSelection(pane) },
-                        onShare = { FileActions.share(context, vm.selectedFiles(pane)) },
+                        onShare = {
+                            scope.launch {
+                                vm.stage(context.cacheDir, vm.selectedFiles(pane))
+                                    ?.let { FileActions.share(context, it) }
+                            }
+                        },
                         onRename = single?.let { item -> { dialog = ExplorerDialog.Rename(item) } },
                         onDelete = { dialog = ExplorerDialog.Delete(pane.selected.size) },
                     )

@@ -1,6 +1,7 @@
 package io.github.sleeplessindex.tomato.data
 
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import androidx.core.content.ContextCompat
@@ -36,7 +37,13 @@ object Volumes {
             "Movies" to Environment.DIRECTORY_MOVIES,
         )
             .map { (label, type) -> Bookmark(label, Environment.getExternalStoragePublicDirectory(type), internal) }
-            .filter { it.directory.isDirectory }
+            .filter { it.directory.isDirectory } + protectedBookmarks(internal)
+    }
+
+    private fun protectedBookmarks(internal: File): List<Bookmark> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        return listOf("Android/data" to "Android/data", "Android/obb" to "Android/obb")
+            .map { (label, path) -> Bookmark(label, File(internal, path), internal) }
     }
 
     private fun volume(label: String, root: File): Volume {

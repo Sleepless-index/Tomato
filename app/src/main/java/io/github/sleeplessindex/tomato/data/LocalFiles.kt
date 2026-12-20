@@ -19,9 +19,11 @@ object LocalFiles {
         "sh", "yml", "yaml", "toml", "gpx", "sha256", "gradle", "kts",
     )
 
-    fun kindOf(file: File): FileKind {
-        if (file.isDirectory) return FileKind.Folder
-        val extension = file.extension.lowercase(Locale.ROOT)
+    fun kindOf(file: File): FileKind = kindOf(file.name, file.isDirectory)
+
+    fun kindOf(name: String, isDirectory: Boolean): FileKind {
+        if (isDirectory) return FileKind.Folder
+        val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
         return when (extension) {
             in imageExtensions -> FileKind.Image
             in videoExtensions -> FileKind.Video
@@ -105,9 +107,9 @@ object LocalFiles {
         return String.format(Locale.US, pattern, value) + " " + units[index]
     }
 
-    fun uniqueTarget(directory: File, name: String): File {
+    fun uniqueTarget(directory: File, name: String, exists: (File) -> Boolean = { it.exists() }): File {
         val first = File(directory, name)
-        if (!first.exists()) return first
+        if (!exists(first)) return first
         val parsed = File(name)
         var base = parsed.nameWithoutExtension
         var extension = parsed.extension.let { if (it.isEmpty()) "" else ".$it" }
@@ -118,7 +120,7 @@ object LocalFiles {
         var counter = 1
         while (true) {
             val candidate = File(directory, "$base ($counter)$extension")
-            if (!candidate.exists()) return candidate
+            if (!exists(candidate)) return candidate
             counter++
         }
     }
@@ -165,7 +167,7 @@ object LocalFiles {
         return target
     }
 
-    private fun validName(raw: String): String {
+    fun validName(raw: String): String {
         val name = raw.trim()
         require(name.isNotEmpty() && !name.contains('/') && name != "." && name != "..") { "Invalid name" }
         return name

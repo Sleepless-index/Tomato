@@ -8,9 +8,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.sleeplessindex.tomato.data.Clipboard
 import io.github.sleeplessindex.tomato.data.Crumb
+import io.github.sleeplessindex.tomato.data.FileGateway
 import io.github.sleeplessindex.tomato.data.FileItem
-import io.github.sleeplessindex.tomato.data.LocalFiles
 import io.github.sleeplessindex.tomato.data.SortOrder
+import io.github.sleeplessindex.tomato.shizuku.ShizukuAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,6 +30,7 @@ class PaneState(initialRoot: File, initialDirectory: File) {
 
 class ExplorerViewModel : ViewModel() {
     private val storageRoot: File = Environment.getExternalStorageDirectory()
+    private val gateway = FileGateway(ShizukuAccess.fileOps())
 
     val panes: List<PaneState> = listOf(
         PaneState(storageRoot, storageRoot),
@@ -62,7 +64,7 @@ class ExplorerViewModel : ViewModel() {
         val sort = order
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { LocalFiles.list(directory, hidden, sort) }
+                runCatching { gateway.list(directory, hidden, sort) }
             }
             if (pane.directory != directory) return@launch
             result
@@ -158,7 +160,7 @@ class ExplorerViewModel : ViewModel() {
             val failures = withContext(Dispatchers.IO) {
                 clip.files.count { file ->
                     runCatching {
-                        if (clip.move) LocalFiles.move(file, destination) else LocalFiles.copy(file, destination)
+                        if (clip.move) gateway.move(file, destination) else gateway.copy(file, destination)
                     }.isFailure
                 }
             }
@@ -176,7 +178,7 @@ class ExplorerViewModel : ViewModel() {
         val files = selectedFiles(pane)
         if (files.isEmpty()) return
         viewModelScope.launch {
-            val failures = withContext(Dispatchers.IO) { files.count { !LocalFiles.delete(it) } }
+            val failures = withContext(Dispatchers.IO) { files.count { !runCatching { gateway.delete(it) }.getOrDefault(false) } }
             pane.selected = emptySet()
             message = if (failures == 0) {
                 "Deleted ${countLabel(files.size)}"
@@ -189,7 +191,7 @@ class ExplorerViewModel : ViewModel() {
 
     fun rename(pane: PaneState, item: FileItem, newName: String) {
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { LocalFiles.rename(item.file, newName) } }
+            val result = withContext(Dispatchers.IO) { runCatching { gateway.rename(item.file, newName) } }
             pane.selected = emptySet()
             message = result.exceptionOrNull()?.message
             refreshAll()
@@ -199,10 +201,23 @@ class ExplorerViewModel : ViewModel() {
     fun createFolder(pane: PaneState, name: String) {
         val parent = pane.directory
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { LocalFiles.createFolder(parent, name) } }
+            val result = withContext(Dispatchers.IO) { runCatching { gateway.createFolder(parent, name) } }
             message = result.exceptionOrNull()?.message
             refreshAll()
         }
+    }
+
+    suspend fun stage(cacheDir: File, files: List<File>): List<File>? {
+        if (files.none { gateway.isRemote(it) }) return files
+        val staging = File(cacheDir, "staged")
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                staging.deleteRecursively()
+                files.map { gateway.stage(it, staging) }
+            }
+        }
+        message = result.exceptionOrNull()?.let { it.message ?: "Couldn't read the file" }
+        return result.getOrNull()
     }
 
     fun consumeMessage() {

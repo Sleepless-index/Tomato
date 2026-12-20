@@ -23,5 +23,8 @@ The APK lands in `app/build/outputs/apk/debug/`. Debug builds are signed with `a
 - Date-grouped lists with image thumbnails, search, sort and hidden-file toggle
 - Copy, move, paste, rename, delete, share, new folder
 - All-files-access permission flow
+- Android/data and Android/obb through Shizuku (Android 11+): start Shizuku, open the folder from the sidebar, grant access when asked
+
+Files created in Android/data through Shizuku are owned by the shell user, so the owning app may not be able to read them.
 
 Planned: cloud and network storage, archives and viewers, root access.
